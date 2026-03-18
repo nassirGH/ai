@@ -1,5 +1,5 @@
 /**
- * XSS Proof of Concept - Standalone Server
+ * XSS Proof of Concept - Standalone Node HTTP Server
  *
  * This PoC demonstrates the XSS vulnerability in the OAuth completion flow
  * found in:
@@ -16,43 +16,39 @@
  * the raw unescaped attribute value, which is then executed by the browser
  * when assigned to `window.location.href`.
  *
- * Run: npx tsx xss-poc/poc-server.ts
+ * Run: node xss-poc/poc-server.ts
  * Then open: http://localhost:3333
  */
 
-import { Hono } from "hono";
-import { html, raw } from "hono/html";
-import { serve } from "@hono/node-server";
+import http from "node:http";
+import url from "node:url";
 
-const app = new Hono();
+const PORT = 3333;
 
-// ─── Exact copy of the vulnerable function from utils.ts:324-362 ───
-const renderApproveContent = async (
+// ─── Exact copy of the vulnerable rendering from utils.ts:324-362 ───
+// (Stripped of Hono's html`` tag — the point is that the tag does NOT escape
+//  javascript: URIs, so raw string interpolation is equivalent.)
+function renderApproveContent(
 	message: string,
 	status: string,
 	redirectUrl: string,
-) => {
-	return html`
+): string {
+	const iconClass =
+		status === "success"
+			? "bg-green-100 text-green-800"
+			: "bg-red-100 text-red-800";
+	const icon = status === "success" ? "✓" : "✗";
+
+	return `
 		<div class="max-w-md mx-auto bg-white p-8 rounded-lg shadow-md text-center">
 			<div class="mb-4">
-				<span
-					class="inline-block p-3 ${status === "success"
-						? "bg-green-100 text-green-800"
-						: "bg-red-100 text-red-800"} rounded-full"
-				>
-					${status === "success" ? "✓" : "✗"}
-				</span>
+				<span class="inline-block p-3 ${iconClass} rounded-full">${icon}</span>
 			</div>
-			<h1 class="text-2xl font-heading font-bold mb-4 text-gray-900">
-				${message}
-			</h1>
+			<h1 class="text-2xl font-heading font-bold mb-4 text-gray-900">${message}</h1>
 			<p class="mb-8 text-gray-600">
 				You will be redirected back to the application shortly.
 			</p>
-			<a
-				href="/"
-				class="inline-block py-2 px-4 bg-primary text-white rounded-md font-medium hover:bg-primary/90 transition-colors"
-			>
+			<a href="/" class="inline-block py-2 px-4 bg-primary text-white rounded-md font-medium hover:bg-primary/90 transition-colors">
 				Return to Home
 			</a>
 			<script data-redirect-url="${redirectUrl}">
@@ -61,13 +57,12 @@ const renderApproveContent = async (
 					window.location.href = script.dataset.redirectUrl;
 				}, 2000);
 			</script>
-		</div>
-	`;
-};
+		</div>`;
+}
 
-// ─── Demo landing page ───
-app.get("/", (c) => {
-	return c.html(html`<!DOCTYPE html>
+// ─── Landing page HTML ───
+function landingPage(): string {
+	return `<!DOCTYPE html>
 <html>
 <head>
 	<title>XSS PoC - OAuth Redirect Vulnerability</title>
@@ -149,21 +144,13 @@ app.get("/", (c) => {
 		</ol>
 	</div>
 </body>
-</html>`);
-});
+</html>`;
+}
 
-// ─── Simulate the vulnerable OAuth approval endpoint ───
-app.get("/approve", async (c) => {
-	const redirectUrl = c.req.query("redirect") || "/";
-
-	// This is EXACTLY what happens in app.ts:102-106 after completeAuthorization()
-	const content = await renderApproveContent(
-		"Authorization approved!",
-		"success",
-		redirectUrl,
-	);
-
-	return c.html(html`<!DOCTYPE html>
+// ─── Approve page HTML (simulates the vulnerable OAuth approval endpoint) ───
+function approvePage(redirectUrl: string): string {
+	const content = renderApproveContent("Authorization approved!", "success", redirectUrl);
+	return `<!DOCTYPE html>
 <html>
 <head>
 	<title>MCP Remote Auth Demo - Authorization Status</title>
@@ -185,18 +172,35 @@ app.get("/approve", async (c) => {
 		<br/>If it starts with "javascript:", the browser will execute the code.
 	</div>
 </body>
-</html>`);
+</html>`;
+}
+
+// ─── Node HTTP Server ───
+const server = http.createServer((req, res) => {
+	const parsed = url.parse(req.url || "/", true);
+	const pathname = parsed.pathname || "/";
+
+	res.setHeader("Content-Type", "text/html; charset=utf-8");
+
+	if (pathname === "/approve") {
+		const redirectUrl = (parsed.query.redirect as string) || "/";
+		res.writeHead(200);
+		res.end(approvePage(redirectUrl));
+	} else {
+		res.writeHead(200);
+		res.end(landingPage());
+	}
 });
 
-console.log("╔══════════════════════════════════════════════════════╗");
-console.log("║   XSS PoC Server - OAuth Redirect Vulnerability     ║");
-console.log("║                                                      ║");
-console.log("║   Open http://localhost:3333 in your browser          ║");
-console.log("║                                                      ║");
-console.log("║   Affected files:                                     ║");
-console.log("║   - demos/remote-mcp-server/src/utils.ts:354          ║");
-console.log("║   - demos/remote-mcp-server-autorag/src/utils.ts:354  ║");
-console.log("║   - demos/mcp-server-bearer-auth/src/utils.ts:354     ║");
-console.log("╚══════════════════════════════════════════════════════╝");
-
-serve({ fetch: app.fetch, port: 3333 });
+server.listen(PORT, () => {
+	console.log("╔══════════════════════════════════════════════════════╗");
+	console.log("║   XSS PoC Server - OAuth Redirect Vulnerability     ║");
+	console.log("║                                                      ║");
+	console.log("║   Open http://localhost:3333 in your browser          ║");
+	console.log("║                                                      ║");
+	console.log("║   Affected files:                                     ║");
+	console.log("║   - demos/remote-mcp-server/src/utils.ts:354          ║");
+	console.log("║   - demos/remote-mcp-server-autorag/src/utils.ts:354  ║");
+	console.log("║   - demos/mcp-server-bearer-auth/src/utils.ts:354     ║");
+	console.log("╚══════════════════════════════════════════════════════╝");
+});

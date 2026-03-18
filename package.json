@@ -65,5 +65,8 @@
 		"patchedDependencies": {
 			"@ai-sdk/google-vertex": "patches/@ai-sdk__google-vertex.patch"
 		}
+	},
+	"dependencies": {
+		"@hono/node-server": "^1.19.11"
 	}
 }
